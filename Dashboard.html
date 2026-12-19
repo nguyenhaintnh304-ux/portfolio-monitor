@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PIMS | Danh mục đầu tư</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#16273f;font:14px Arial,sans-serif}main{max-width:1280px;margin:0 auto;padding:32px 24px}header{display:flex;justify-content:space-between;align-items:center;gap:20px}h1{font-size:28px;margin:8px 0}h2{font-size:18px;margin:32px 0 14px}.muted{color:#64748b;line-height:1.6}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:24px 0}.card,.panel{background:white;border:1px solid #e4e9f0;border-radius:12px;padding:20px}.card b{display:block;font-size:24px;margin-top:14px}.card small{display:block;color:#64748b;margin-top:8px}.positive{color:#15803d}.negative{color:#b91c1c}.warning{background:#fff8e5;padding:14px 18px;border-radius:8px;color:#805b16;line-height:1.6}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{padding:14px 12px;text-align:right;border-bottom:1px solid #e9edf2}th{font-size:12px;color:#64748b;background:#f8fafc}th:first-child,td:first-child{text-align:left}a{color:#2563eb;text-decoration:none}.toolbar{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px}select,button{font:inherit;border:1px solid #d7dfe8;padding:10px 14px;background:white;border-radius:8px;color:#16273f}.details{display:flex;flex-wrap:wrap;gap:24px;margin:18px 0;color:#64748b}.details b{color:#16273f}footer{font-size:12px;line-height:1.8;margin-top:24px;color:#64748b}@media(max-width:850px){.cards{grid-template-columns:repeat(2,1fr)}header{align-items:flex-start}h1{font-size:23px}}@media(max-width:500px){main{padding:20px 12px}.cards{grid-template-columns:1fr}.card b{font-size:22px}}
+</style></head><body><main>
+<header><div><div class="muted">PIMS</div><h1>Danh mục đầu tư</h1><div id="asof" class="muted"></div></div><button onclick="location.reload()">Làm mới</button></header>
+<div id="warning" class="warning" hidden></div><div id="alerts" class="warning" style="margin-top:16px" hidden></div><section id="cards" class="cards"></section><div id="details" class="details"></div>
+<h2>PnL tổng theo ngày</h2><div class="panel"><div class="toolbar"><span id="mtd-period" class="muted"></span><b id="mtd-total"></b></div><div id="mtd-chart" style="width:100%;min-height:100px"></div><p id="mtd-note" class="muted" style="font-size:12px"></p><details><summary>So sánh từng ngày</summary><div class="table-wrap"><table><thead><tr><th>Ngày</th><th>PnL tổng (VND)</th><th>Thay đổi so với ngày trước (VND)</th><th>Dữ liệu</th></tr></thead><tbody id="mtd-days"></tbody></table></div></details></div>
+<h2>Theo nhóm tài sản</h2><div class="panel table-wrap"><table><thead><tr><th>Danh mục</th><th>Giá trị tài sản</th><th>Vốn còn đầu tư</th><th>PnL đã thực hiện</th><th>PnL chưa thực hiện</th><th>Cổ tức</th><th>PnL tổng</th></tr></thead><tbody id="groups"></tbody></table></div>
+<h2>Chi tiết theo mã</h2><div class="panel"><div class="toolbar"><span class="muted">Đơn vị: VND</span><select id="filter"><option value="ALL">Tất cả tài sản</option value="STOCK">Cổ phiếu</option><option value="ETF">Chứng chỉ quỹ ETF</option></select></div><div class="table-wrap"><table><thead><tr><th>Mã / loại</th><th>Số lượng</th><th>Giá vốn BQ</th><th>Giá close</th><th>Ngày giá</th><th>Giá trị</th><th>PnL đã thực hiện</th><th>PnL chưa thực hiện</th><th>Cổ tức</th><th>PnL tổng</th><th>PnL / tiền mua</th><th>Nguồn / trạng thái</th></tr></thead><tbody id="assets"></tbody></table></div></div>
+<section id="issues" hidden><h2>Giao dịch cần kiểm tra</h2><div id="issue-list" class="warning"></div></section>
+<footer>Phạm vi: cổ phiếu và ETF có giao dịch trong Raw, không gồm tiền mặt và tài sản ngoài phạm vi. Giá vốn bình quân di động theo mã, gộp tài khoản. PnL tổng gồm lãi/lỗ đã thực hiện, chưa thực hiện và cổ tức tiền mặt; chưa trừ chi phí bán tương lai. Tỷ lệ PnL dùng tổng tiền mua tích lũy, không phải lợi suất năm. Giá close là giá đóng cửa giao dịch chưa điều chỉnh, VND/đơn vị.</footer>
+</main><script>
+const report = <?!= reportJson ?>;
+const fmt=v=>v===null||v===undefined?'—':new Intl.NumberFormat('vi-VN',{maximumFractionDigits:2}).format(v);
+const pct=v=>v===null?'—':fmt(v*100)+'%';
+function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
+function tone(v){return v===null?'muted':v>=0?'positive':'negative';}
+// Rounded tick spacing: 1, 2, 2.5, 5 or 10 × a power of ten.
+function pimsNiceAxis(values) {
+  const low=Math.min(...values),high=Math.max(...values);
+  const span=Math.max(high-low,Math.abs(low)*0.04,1000),pad=span*0.12;
+  const rough=(span+2*pad)/4,base=10**Math.floor(Math.log10(rough)),fraction=rough/base;
+  const step=([1,2,2.5,5,10].find(n=>n>=fraction)||10)*base;
+  const min=Math.floor((low-pad)/step)*step,max=Math.ceil((high+pad)/step)*step;
+  return {min,max,step,count:Math.round((max-min)/step)};
+}
+function renderMtd(mtd) {
+  const host=document.querySelector('#mtd-chart');
+  host.replaceChildren();document.querySelector('#mtd-days').replaceChildren();
+  document.querySelector('#mtd-period').textContent=mtd?'Từ '+mtd.start+' đến '+(mtd.end||'—')+' · VND':'Chưa có dữ liệu';
+  document.querySelector('#mtd-note').textContent=mtd?mtd.note:'Chạy backfill lịch sử để dựng biểu đồ.';
+  // Only plot actual daily total PnL inside the displayed month. Never add
+  // an artificial zero point for the preceding month-end, even with old data.
+  const points=mtd?(mtd.points||[]).filter(p=>p.date>=mtd.start&&p.date<=mtd.end).map(p=>({...p,pnl:p.totalPnl===undefined?p.pnl:p.totalPnl})):[], last=points.at(-1);
+  document.querySelector('#mtd-total').textContent='PnL tổng: '+fmt(last?last.pnl:null)+' VND';
+  points.forEach((p,i)=>{const tr=el('tr'),prior=i?points[i-1].pnl:mtd.baselinePnl;tr.append(el('td',p.date),el('td',fmt(p.pnl),tone(p.pnl)),el('td',fmt(p.pnl===null||prior===null?null:p.pnl-prior)),el('td',p.missing.length?p.missing.join('; '):p.carried.length?'Dùng close gần nhất':'Đủ close'));document.querySelector('#mtd-days').append(tr);});
+  if(!points.some(p=>p.pnl!==null)){host.append(el('p','Chưa đủ lịch sử close để tính PnL theo ngày.','muted'));return;}
+  const plot=points;
+  const vals=plot.filter(p=>p.pnl!==null).map(p=>p.pnl);
+  const axis=pimsNiceAxis(vals), min=axis.min,max=axis.max;
+  const W=1000,H=320,left=78,right=28,top=35,bottom=44;
+  const x=i=>left+i*(W-left-right)/Math.max(1,plot.length-1),y=v=>top+(max-v)*(H-top-bottom)/(max-min);
+  const ns='http://www.w3.org/2000/svg';
+  function svgEl(tag,attrs,text){const e=document.createElementNS(ns,tag);for(const[k,v]of Object.entries(attrs))e.setAttribute(k,v);if(text!==undefined)e.textContent=text;return e;}
+  const svg=svgEl('svg',{viewBox:`0 0 ${W} ${H}`,width:'100%',role:'img','aria-label':'Biểu đồ PnL tổng theo ngày; trục tung triệu VND, khoảng trục tự điều chỉnh'});
+  svg.style.display='block';
+  svg.append(svgEl('text',{x:left,y:16,fill:'#94a3b8','font-size':11,'font-weight':600},'TRIỆU VND'));
+  for(let i=0;i<=axis.count;i++){
+    const value=min+i*axis.step,yy=y(value),zero=Math.abs(value)<axis.step*1e-8;
+    svg.append(svgEl('line',{x1:left,y1:yy,x2:W-right,y2:yy,stroke:zero?'#94a3b8':'#edf1f6','stroke-dasharray':zero?'5 5':'none'}),svgEl('text',{x:left-14,y:yy+4,'text-anchor':'end',fill:'#64748b','font-size':12},new Intl.NumberFormat('vi-VN',{maximumFractionDigits:6}).format(Math.abs(value)<axis.step*1e-8?0:value/1000000)));
+  }
+  let path='',open=false;plot.forEach((p,i)=>{if(p.pnl===null){open=false;return;}path+=(open?' L ':' M ')+x(i)+' '+y(p.pnl);open=true;});
+  svg.append(svgEl('path',{d:path,fill:'none',stroke:'#2563eb','stroke-width':3,'stroke-linejoin':'round','stroke-linecap':'round'}));
+  const cross=svgEl('line',{x1:0,y1:top,x2:0,y2:H-bottom,stroke:'#cbd5e1','stroke-dasharray':'4 4',visibility:'hidden'});svg.append(cross);
+  const tip=el('div');tip.setAttribute('role','status');tip.style.cssText='position:absolute;display:none;pointer-events:none;background:#16273f;color:white;padding:11px 14px;border-radius:9px;font-size:12px;line-height:1.7;box-shadow:0 6px 20px #16273f22;z-index:2;white-space:nowrap';
+  host.style.position='relative';
+  const dots=[];
+  function hideTip(){tip.style.display='none';cross.setAttribute('visibility','hidden');dots.forEach(d=>{d.setAttribute('r',d.dataset.last==='true'?5:3);});}
+  function showTip(p,i){
+    hideTip();cross.setAttribute('x1',x(i));cross.setAttribute('x2',x(i));cross.setAttribute('visibility','visible');
+    const date=p.date.slice(8)+'/'+p.date.slice(5,7)+'/'+p.date.slice(0,4);
+    tip.replaceChildren(el('div',date),el('b','PnL: '+fmt(p.pnl)+' VND'));
+    tip.style.display='block';const width=host.clientWidth, px=x(i)/W*width, py=y(p.pnl)/W*width;
+    tip.style.left=Math.max(0,Math.min(width-tip.offsetWidth,px+14))+'px';tip.style.top=Math.max(0,py-tip.offsetHeight-12)+'px';
+    const dot=dots.find(d=>Number(d.dataset.index)===i);if(dot)dot.setAttribute('r',6);
+  }
+  const tickIndexes=new Set([0,plot.length-1]);const stride=Math.max(1,Math.ceil((plot.length-1)/5));
+  for(let i=stride;i<plot.length-1;i+=stride)if(plot.length-1-i>stride*0.5)tickIndexes.add(i);
+  plot.forEach((p,i)=>{
+    if(p.pnl!==null){
+      const isLast=i===plot.length-1;
+      if(isLast)svg.append(svgEl('circle',{cx:x(i),cy:y(p.pnl),r:10,fill:'#dbeafe'}));
+      const dot=svgEl('circle',{cx:x(i),cy:y(p.pnl),r:isLast?5:3,fill:'#2563eb',stroke:'white','stroke-width':1.5,tabindex:0,'aria-label':p.date+' PnL '+fmt(p.pnl)+' VND'});
+      dot.dataset.last=String(isLast);dot.dataset.index=String(i);dots.push(dot);
+      dot.append(svgEl('title',{},p.date+' · PnL tổng: '+fmt(p.pnl)+' VND'));
+      dot.addEventListener('pointerenter',()=>showTip(p,i));dot.addEventListener('focus',()=>showTip(p,i));dot.addEventListener('blur',hideTip);svg.append(dot);
+    }
+    if(tickIndexes.has(i))svg.append(svgEl('text',{x:x(i),y:H-14,'text-anchor':'middle',fill:'#64748b','font-size':12},p.date.slice(8)+'/'+p.date.slice(5,7)));
+  });
+  svg.addEventListener('pointermove',event=>{const bounds=svg.getBoundingClientRect(),px=(event.clientX-bounds.left)/bounds.width*W,i=Math.max(0,Math.min(plot.length-1,Math.round((px-left)/(W-left-right)*Math.max(1,plot.length-1))));if(plot[i].pnl===null)hideTip();else showTip(plot[i],i);});
+  svg.addEventListener('pointerleave',hideTip);
+  host.append(tip);
+  document.querySelector('#mtd-total').className=tone(last?last.pnl:null);
+  host.append(svg);
+}
+renderMtd(report.mtd);
+const g=report.summary;
+document.querySelector('#asof').textContent='Báo cáo ngày '+report.date+' · '+report.holdings.length+' mã · '+report.accepted+' giao dịch';
+if(!g.complete){const e=document.querySelector('#warning');e.hidden=false;e.textContent='Chưa đủ giá close hoặc có lỗi lịch sử giao dịch. Tổng giá trị và PnL toàn danh mục sẽ hiển thị khi đủ dữ liệu.';}
+const breaches=(report.alerts||[]).filter(a=>a.breached);
+if(breaches.length){const e=document.querySelector('#alerts');e.hidden=false;e.append(el('b','Cảnh báo vượt ngưỡng lỗ'));breaches.forEach(a=>e.append(el('p',a.label+': lỗ '+fmt(-a.ratio*100)+'% ('+fmt(a.lossVnd)+' VND), ngưỡng '+fmt(a.threshold*100)+'%.')));e.append(el('small','Lỗ chưa thực hiện / vốn còn đầu tư, theo giá close.'));}
+[['Giá trị tài sản',g.value,'VND'],['Vốn còn đầu tư',g.cost,'VND'],['PnL tổng',g.pnl,'VND'],['PnL / tiền mua',g.pnlPct,'percent']].forEach(([label,value,unit])=>{const c=el('div',undefined,'card');c.append(el('span',label,'muted'),el('b',unit==='percent'?pct(value):fmt(value),label.startsWith('PnL')?tone(value):''),el('small',unit==='percent'?'Trên tổng tiền mua tích lũy':unit));document.querySelector('#cards').append(c);});
+[['Tiền mua tích lũy',g.buys],['Vốn ròng chưa thu hồi',g.net],['Cổ tức tiền mặt',g.dividends]].forEach(([label,value])=>{const p=el('span');p.append(el('span',label+': '),el('b',fmt(value)+' VND'));document.querySelector('#details').append(p);});
+report.groups.slice(1).forEach(a=>{const tr=el('tr');tr.append(el('td',a.name));['value','cost','realized','unrealized','dividends','pnl'].forEach(k=>tr.append(el('td',fmt(a[k]),k==='pnl'?tone(a[k]):'')));document.querySelector('#groups').append(tr);});
+function renderAssets(){const body=document.querySelector('#assets');body.replaceChildren();const filter=document.querySelector('#filter').value;report.holdings.filter(a=>filter==='ALL'||a.cls===filter).forEach(a=>{const tr=el('tr');tr.append(el('td',a.code+' / '+(a.cls==='ETF'?'ETF':'CP')));['qty','avgCost','price'].forEach(k=>tr.append(el('td',fmt(a[k]))));tr.append(el('td',a.date||'—'));['value','realized','unrealized','dividends','pnl'].forEach(k=>tr.append(el('td',a.blocked&&k==='realized'?'—':fmt(a[k]),k==='pnl'?tone(a[k]):'')));tr.append(el('td',pct(a.pnlPct)));const source=el('td');if(a.source.startsWith('https://')){const link=el('a','Nguồn giá');link.href=a.source;link.target='_blank';link.rel='noopener noreferrer';source.append(link,el('br'));}source.append(el('span',a.status,'muted'));tr.append(source);body.append(tr);});}
+document.querySelector('#filter').addEventListener('change',renderAssets);renderAssets();
+if(report.issues&&report.issues.length){document.querySelector('#issues').hidden=false;report.issues.forEach(r=>document.querySelector('#issue-list').append(el('div','Raw dòng '+r[0]+' · '+r[1]+': '+r[2])));}
+</script></body></html>
